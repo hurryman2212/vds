@@ -403,7 +403,7 @@ int run_powershell_script(const std::filesystem::path &script,
                           const std::vector<std::wstring> &arguments) {
   std::wstring command_line =
       quote_command_argument(powershell_path().wstring());
-  command_line += L" -NoProfile -NonInteractive -ExecutionPolicy Bypass "
+  command_line += L" -NoProfile -NonInteractive "
                   L"-WindowStyle Hidden -File ";
   command_line += quote_command_argument(script.wstring());
   for (const auto &argument : arguments) {

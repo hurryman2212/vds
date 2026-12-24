@@ -7,7 +7,7 @@ if(WIN32)
   find_program(VDS_VERSION_SCRIPT_SHELL pwsh powershell)
   if(VDS_VERSION_SCRIPT_SHELL)
     set(VDS_VERSION_COMMAND
-        "${VDS_VERSION_SCRIPT_SHELL}" -NoProfile -ExecutionPolicy Bypass -File
+        "${VDS_VERSION_SCRIPT_SHELL}" -NoProfile -File
         "${VDS_VERSION_SCRIPT}" -Type Tool)
   else()
     set(VDS_VERSION_COMMAND "${VDS_VERSION_SCRIPT}" -Type Tool)
@@ -17,12 +17,16 @@ else()
   set(VDS_VERSION_COMMAND "${VDS_VERSION_SCRIPT}")
 endif()
 
-execute_process(
-  COMMAND ${VDS_VERSION_COMMAND}
-  OUTPUT_VARIABLE VDS_VERSION
-  ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
-if(VDS_VERSION STREQUAL "")
-  set(VDS_VERSION unknown)
+if(WIN32 AND VDS_LOCAL_BUILD)
+  set(VDS_VERSION "${VDS_LOCAL_BUILD}")
+else()
+  execute_process(
+    COMMAND ${VDS_VERSION_COMMAND}
+    OUTPUT_VARIABLE VDS_VERSION
+    ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(VDS_VERSION STREQUAL "")
+    set(VDS_VERSION unknown)
+  endif()
 endif()
 
 string(TIMESTAMP VDS_BUILD_YEAR "%Y")

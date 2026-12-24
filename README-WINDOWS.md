@@ -28,6 +28,16 @@ Application
 - [usbip-win2](https://github.com/vadimgrn/usbip-win2)
 - [HidHide](https://github.com/nefarius/HidHide)
 
+The Windows bootstrapper downloads missing drivers from the releases pinned
+in `packaging/windows/install_dependencies.ps1`. When updating a dependency,
+review the signed x64 installer and update its tag, asset name and SHA-256
+together. Setup checks the hash and Authenticode signature after downloading
+and again before installation.
+
+The Windows build and setup tools respect the effective PowerShell execution
+policy. If it blocks the bundled scripts, use an approved signed build or
+ask your administrator about the available deployment options.
+
 ### Build Dependencies
 
 - `git` for version information
@@ -54,13 +64,13 @@ $DependencyDir = Join-Path $env:TEMP "vds-dependencies"
 $LogPath = Join-Path $DependencyDir "install.log"
 $Script = ".\packaging\windows\install_dependencies.ps1"
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Script `
+powershell.exe -NoProfile -File $Script `
   -Mode Download -DownloadDir $DependencyDir -LogPath $LogPath
 if ($LASTEXITCODE -ne 0) {
   throw "Dependency download failed with exit code $LASTEXITCODE"
 }
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Script `
+powershell.exe -NoProfile -File $Script `
   -Mode Install -DownloadDir $DependencyDir -LogPath $LogPath
 if ($LASTEXITCODE -notin @(0, 3010)) {
   throw "Dependency installation failed with exit code $LASTEXITCODE"
@@ -101,6 +111,9 @@ cmake -S . -B build\windows `
   "-DCMAKE_TOOLCHAIN_FILE=$VcpkgToolchain"
 cmake --build build\windows --config Release --parallel
 ```
+
+For a local Windows build, pass `-DVDS_LOCAL_BUILD=0.4.0-rc1+local.1`
+to the configure step to override the version displayed by the tools.
 
 Install the userspace tools and register `vdsd` as an automatic Windows service
 from an elevated Developer PowerShell session:

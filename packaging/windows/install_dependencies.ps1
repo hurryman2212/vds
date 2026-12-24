@@ -92,38 +92,40 @@ function Test-HidHideInstalled {
     -PathType Leaf
 }
 
-function Get-VdsLatestReleaseAsset {
+function Get-VdsReleaseAsset {
   param(
     [Parameter(Mandatory = $true)]
     [string]$Repository,
     [Parameter(Mandatory = $true)]
-    [string]$AssetPattern
+    [string]$Tag,
+    [Parameter(Mandatory = $true)]
+    [string]$AssetName
   )
 
-  $ApiUri = "https://api.github.com/repos/$Repository/releases/latest"
-  Write-VdsDependencyLog "query latest stable release: $ApiUri"
+  $ApiUri = "https://api.github.com/repos/$Repository/releases/tags/$Tag"
+  Write-VdsDependencyLog "query pinned release: $ApiUri"
   $Headers = @{
     Accept = "application/vnd.github+json"
     "X-GitHub-Api-Version" = "2022-11-28"
     "User-Agent" = "vDS-Setup"
   }
   $Release = Invoke-RestMethod -Uri $ApiUri -Headers $Headers
-  if ($Release.draft -or $Release.prerelease) {
-    throw "GitHub returned a non-stable latest release for $Repository"
+  if ($Release.draft -or $Release.prerelease -or $Release.tag_name -cne $Tag) {
+    throw "expected stable release $Repository $Tag"
   }
 
   $Assets = @(
     $Release.assets |
-      Where-Object { $_.name -match $AssetPattern }
+      Where-Object { $_.name -ceq $AssetName }
   )
   if ($Assets.Count -ne 1) {
     throw (
-      "expected exactly one x64 installer in the latest $Repository release; " +
+      "expected exactly one $AssetName in release $Repository $Tag; " +
       "found $($Assets.Count)")
   }
 
   $Asset = $Assets[0]
-  $ExpectedPrefix = "https://github.com/$Repository/releases/download/"
+  $ExpectedPrefix = "https://github.com/$Repository/releases/download/$Tag/"
   if (!$Asset.browser_download_url.StartsWith(
       $ExpectedPrefix,
       [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -147,7 +149,7 @@ function Test-VdsReleaseDigest {
   if (!$DigestProperty -or [string]::IsNullOrWhiteSpace($DigestProperty.Value)) {
     Write-VdsDependencyLog (
       "GitHub did not publish a digest for $($Asset.name); " +
-      "using Authenticode verification")
+      "using the pinned SHA-256 and Authenticode signature")
     return
   }
 
@@ -161,6 +163,20 @@ function Test-VdsReleaseDigest {
     throw "SHA-256 mismatch for $($Asset.name)"
   }
   Write-VdsDependencyLog "verified GitHub SHA-256 for $($Asset.name)"
+}
+
+function Test-VdsInstallerHash {
+  param(
+    [Parameter(Mandatory = $true)]
+    [object]$Dependency,
+    [Parameter(Mandatory = $true)]
+    [string]$Path
+  )
+
+  $Actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+  if ($Actual -ne $Dependency.Sha256) {
+    throw "SHA-256 mismatch for $($Dependency.AssetName)"
+  }
 }
 
 function Test-VdsAuthenticodeSignature {
@@ -201,11 +217,12 @@ function Save-VdsDependencyInstaller {
     ($DependencyIndex + 1) * 100 / $DependencyCount)
   Write-VdsDependencyProgress `
     -PercentComplete $ProgressStart `
-    -Message "Resolving the latest $($Dependency.Name) release..."
+    -Message "Resolving $($Dependency.Name) $($Dependency.Tag)..."
 
-  $Asset = Get-VdsLatestReleaseAsset `
+  $Asset = Get-VdsReleaseAsset `
     -Repository $Dependency.Repository `
-    -AssetPattern $Dependency.AssetPattern
+    -Tag $Dependency.Tag `
+    -AssetName $Dependency.AssetName
   $Destination = Join-Path $DownloadDir $Dependency.FileName
   Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
 
@@ -288,6 +305,7 @@ function Save-VdsDependencyInstaller {
     -PercentComplete $ProgressEnd `
     -Message "Verifying $($Dependency.Name)..."
 
+  Test-VdsInstallerHash -Dependency $Dependency -Path $Destination
   Test-VdsReleaseDigest -Asset $Asset -Path $Destination
   Test-VdsAuthenticodeSignature -Path $Destination
   Write-VdsDependencyProgress `
@@ -312,6 +330,7 @@ function Install-VdsDependency {
   Write-VdsDependencyProgress `
     -PercentComplete -1 `
     -Message "Verifying the $($Dependency.Name) installer..."
+  Test-VdsInstallerHash -Dependency $Dependency -Path $InstallerPath
   Test-VdsAuthenticodeSignature -Path $InstallerPath
 
   Write-VdsDependencyLog (
@@ -344,8 +363,10 @@ function Install-VdsDependency {
 $Dependencies = @(
   [pscustomobject]@{
     Name = "USB/IP"
+    Sha256 = "38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a"
     Repository = "vadimgrn/usbip-win2"
-    AssetPattern = "^USBip-[0-9]+(\.[0-9]+){3}-x64\.exe$"
+    Tag = "v.0.9.8.1"
+    AssetName = "USBip-0.9.8.1-x64.exe"
     FileName = "usbip-win2-installer.exe"
     IsInstalled = { Test-UsbipInstalled }
     Arguments = @(
@@ -358,8 +379,10 @@ $Dependencies = @(
   },
   [pscustomobject]@{
     Name = "HidHide"
+    Sha256 = "f4bbbcb82e6258641b887c74bc81c4c5f66e4aa811808dfc304347687b7605f6"
     Repository = "nefarius/HidHide"
-    AssetPattern = "^HidHide_[0-9]+(\.[0-9]+){2}_x64\.exe$"
+    Tag = "v1.5.230.0"
+    AssetName = "HidHide_1.5.230_x64.exe"
     FileName = "hidhide-installer.exe"
     IsInstalled = { Test-HidHideInstalled }
     Arguments = @("/exenoui", "/qn", "REBOOT=ReallySuppress")
