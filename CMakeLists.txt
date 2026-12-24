@@ -113,7 +113,7 @@ if(WIN32)
     vds_usbip PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
                      ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(vds_usbip PUBLIC vds_protocol vds_io vds_log vds_win32
-                                        ws2_32 winmm)
+                                        ws2_32 iphlpapi winmm)
 
   add_executable(vdsd src/platform/win32/vdsd.cc)
   add_dependencies(vdsd vds_build_info_header)

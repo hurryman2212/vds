@@ -2286,8 +2286,9 @@ private:
     while (!stop_requested_) {
       UniqueHandle pipe(CreateNamedPipeA(
           pipe_name_.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-          PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1, 4096, 4096,
-          0, nullptr));
+          PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT |
+              PIPE_REJECT_REMOTE_CLIENTS,
+          1, 4096, 4096, 0, nullptr));
       if (!pipe) {
         logger_.log(vds::LogScope::Control, vds::LogLevel::Error,
                     "failed to create control pipe " + pipe_name_ + ": " +

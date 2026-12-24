@@ -34,6 +34,7 @@
 #include <windows.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
 
 #include <timeapi.h>
 
@@ -215,6 +216,45 @@ public:
 private:
   SOCKET s_;
 };
+
+// usbip-win2 connects from a kernel WSK work item. Check the client side
+// of the live connection, before reading even the USB/IP request header.
+bool system_usbip_peer(SOCKET client) {
+  sockaddr_in peer{}, local{};
+  int size = sizeof(peer);
+  if (getpeername(client, reinterpret_cast<sockaddr *>(&peer), &size) ||
+      getsockname(client, reinterpret_cast<sockaddr *>(&local), &size) ||
+      peer.sin_addr.s_addr != htonl(INADDR_LOOPBACK) ||
+      local.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
+    return false;
+  }
+
+  DWORD bytes = 0;
+  if (GetExtendedTcpTable(nullptr, &bytes, FALSE, AF_INET,
+                          TCP_TABLE_OWNER_PID_CONNECTIONS,
+                          0) != ERROR_INSUFFICIENT_BUFFER) {
+    return false;
+  }
+  std::vector<BYTE> buffer(bytes);
+  if (GetExtendedTcpTable(buffer.data(), &bytes, FALSE, AF_INET,
+                          TCP_TABLE_OWNER_PID_CONNECTIONS, 0) != NO_ERROR) {
+    return false;
+  }
+  const auto *table =
+      reinterpret_cast<const MIB_TCPTABLE_OWNER_PID *>(buffer.data());
+  constexpr DWORD system_pid = 4;
+  for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+    const auto &row = table->table[i];
+    if (row.dwLocalAddr == peer.sin_addr.s_addr &&
+        row.dwLocalPort == peer.sin_port &&
+        row.dwRemoteAddr == local.sin_addr.s_addr &&
+        row.dwRemotePort == local.sin_port &&
+        row.dwState == MIB_TCP_STATE_ESTAB) {
+      return row.dwOwningPid == system_pid;
+    }
+  }
+  return false;
+}
 
 bool recv_exact(SOCKET s, void *buffer, std::size_t size) {
   auto *data = static_cast<char *>(buffer);
@@ -636,6 +676,7 @@ struct VirtualPort::Impl : public std::enable_shared_from_this<Impl> {
   std::mutex session_mutex;
   std::condition_variable session_cv;
   bool session_active = false;
+  std::atomic_bool import_pending{false};
 
   void start();
   void stop();
@@ -810,6 +851,12 @@ private:
   }
 
   void handle_client(Socket client) {
+    const DWORD timeout = 1500;
+    if (!system_usbip_peer(client.get()) ||
+        setsockopt(client.get(), SOL_SOCKET, SO_RCVTIMEO,
+                   reinterpret_cast<const char *>(&timeout), sizeof(timeout))) {
+      return;
+    }
     OpCommonHeader header{};
     if (!recv_exact(client.get(), &header, sizeof(header))) {
       return;
@@ -838,7 +885,12 @@ private:
         requested_busid.begin();
     std::shared_ptr<Impl> port =
         find_port(std::string_view(requested_busid.data(), length));
-    if (!port || !port->begin_import_session(client.get())) {
+    const DWORD blocking = 0;
+    if (!port ||
+        setsockopt(client.get(), SOL_SOCKET, SO_RCVTIMEO,
+                   reinterpret_cast<const char *>(&blocking),
+                   sizeof(blocking)) ||
+        !port->begin_import_session(client.get())) {
       OpCommonHeader reply{
           hton16(kProtocolVersion),
           hton16(kOpRepImport),
@@ -880,16 +932,17 @@ private:
     if (!listener.valid()) {
       error = "failed to create USB/IP listener";
     } else {
-      const BOOL reuse = TRUE;
-      setsockopt(listener.get(), SOL_SOCKET, SO_REUSEADDR,
-                 reinterpret_cast<const char *>(&reuse), sizeof(reuse));
-
       sockaddr_in address{};
       address.sin_family = AF_INET;
       address.sin_addr.s_addr = inet_addr("127.0.0.1");
       address.sin_port = hton16(kDefaultPort);
-      if (bind(listener.get(), reinterpret_cast<sockaddr *>(&address),
-               sizeof(address)) != 0) {
+      const BOOL exclusive = TRUE;
+      if (setsockopt(listener.get(), SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                     reinterpret_cast<const char *>(&exclusive),
+                     sizeof(exclusive))) {
+        error = "cannot reserve an exclusive USB/IP socket";
+      } else if (bind(listener.get(), reinterpret_cast<sockaddr *>(&address),
+                      sizeof(address)) != 0) {
         error = "failed to bind USB/IP listener to 127.0.0.1:" +
                 std::to_string(kDefaultPort) + ": " +
                 std::to_string(WSAGetLastError());
@@ -939,10 +992,12 @@ private:
 void VirtualPort::Impl::start() {
   pipe_path = R"(\\.\pipe\vds_usbip_port)" + std::to_string(port_index);
 
-  pipe_server.reset(CreateNamedPipeA(
-      pipe_path.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 64 * 1024, 64 * 1024,
-      0, nullptr));
+  pipe_server.reset(CreateNamedPipeA(pipe_path.c_str(),
+                                     PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED |
+                                         FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                     PIPE_TYPE_BYTE | PIPE_READMODE_BYTE |
+                                         PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                                     1, 64 * 1024, 64 * 1024, 0, nullptr));
   if (!pipe_server) {
     throw std::runtime_error("failed to create " + pipe_path);
   }
@@ -991,7 +1046,8 @@ void VirtualPort::Impl::stop() {
 
 bool VirtualPort::Impl::begin_import_session(SOCKET client) {
   std::lock_guard lock(session_mutex);
-  if (session_active || stop_requested.load()) {
+  if (session_active || stop_requested.load() ||
+      !import_pending.exchange(false)) {
     return false;
   }
   session_active = true;
@@ -1135,6 +1191,11 @@ void VirtualPort::Impl::handle_import_session(SOCKET client) {
       }
     }
 
+    ULONG bridge_pid = 0;
+    if (!GetNamedPipeClientProcessId(pipe_server.get(), &bridge_pid) ||
+        bridge_pid != GetCurrentProcessId()) {
+      throw std::runtime_error("unexpected local USB/IP bridge client");
+    }
     if (!pipe_reader_thread.joinable()) {
       reader_exited = false;
       pipe_reader_thread = std::thread([this] { pipe_reader_loop(); });
@@ -1777,6 +1838,7 @@ VirtualPort::VirtualPort(std::uint32_t profile, unsigned port_index,
     impl_->start();
     pipe_path_ = impl_->pipe_path;
 
+    impl_->import_pending = true;
     ClientProcess attach_process =
         start_client_process({L"attach", L"-r", L"127.0.0.1", L"-b",
                               utf16_from_utf8(impl_->busid), L"--once"});
