@@ -38,7 +38,9 @@ set(VDS_BUILD_INFO_SCRIPT
 add_custom_target(
   vds_build_info_header ALL
   COMMAND
-    ${CMAKE_COMMAND} -DVDS_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_COMMAND}
+    "-DVDS_LOCAL_BUILD=${VDS_LOCAL_BUILD}"
+    -DVDS_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
     -DVDS_BUILD_INFO_HEADER=${VDS_BUILD_INFO_HEADER} -P ${VDS_BUILD_INFO_SCRIPT}
   BYPRODUCTS ${VDS_BUILD_INFO_HEADER}
   COMMENT "Generating vDS build info header"
@@ -201,8 +203,8 @@ if(WIN32)
       ${CMAKE_CURRENT_SOURCE_DIR}/install_service.ps1)
   set(VDS_UNINSTALL_SERVICE_SCRIPT
       ${CMAKE_CURRENT_SOURCE_DIR}/uninstall_service.ps1)
-  set(VDS_POWERSHELL_ARGS -NoProfile -ExecutionPolicy Bypass -File)
-  set(VDS_POWERSHELL_ARGS_CODE "-NoProfile -ExecutionPolicy Bypass -File")
+  set(VDS_POWERSHELL_ARGS -NoProfile -File)
+  set(VDS_POWERSHELL_ARGS_CODE "-NoProfile -File")
   set(VDS_STOP_SERVICE_CODE "execute_process(\n")
   string(
     APPEND

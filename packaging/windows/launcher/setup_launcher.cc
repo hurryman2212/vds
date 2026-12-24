@@ -439,8 +439,7 @@ int run_dependency_script(const std::filesystem::path &script,
                           std::wstring_view mode) {
   std::wstring command_line = quote_command_argument(
       system_executable(L"WindowsPowerShell\\v1.0\\powershell.exe").wstring());
-  command_line += L" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy "
-                  L"Bypass -WindowStyle Hidden -File ";
+  command_line += L" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File ";
   command_line += quote_command_argument(script.wstring());
   command_line += L" -Mode ";
   command_line += mode;
@@ -788,7 +787,7 @@ void remove_directory_after_exit(const std::filesystem::path &directory) {
 
   std::wstring command_line = quote_command_argument(
       system_executable(L"WindowsPowerShell\\v1.0\\powershell.exe").wstring());
-  command_line += L" -NoProfile -NonInteractive -ExecutionPolicy Bypass "
+  command_line += L" -NoProfile -NonInteractive "
                   L"-WindowStyle Hidden -Command ";
 
   const std::wstring quoted_directory =
@@ -903,9 +902,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const int response = MessageBoxW(
             nullptr,
             L"vDS requires USB/IP and HidHide.\n\n"
-            L"Setup will download the latest stable x64 installers from their "
+            L"Setup will download the pinned x64 installers from their "
             L"official GitHub releases when either dependency is missing. Each "
-            L"download must have a valid Windows digital signature.\n\n"
+            L"download must match its SHA-256 hash and have a valid signature.\n\n"
             L"The USB/IP project recommends creating a Windows system restore "
             L"point before installation. Installing USB/IP also temporarily "
             L"restarts USB 3 hubs. Connected USB devices may disconnect, so "
